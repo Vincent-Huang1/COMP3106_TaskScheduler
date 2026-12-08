@@ -5,13 +5,16 @@ from environment import (
     TOTAL_SLOTS,
     create_schedule,
     can_schedule,
-    place_task
+    place_task,
+    validate_schedule,
+    validate_day_boundary
 )
 from cost import (
     lateness_penalty,
     unfinished_penalty,
     preference_penalty,
-    switching_penalty
+    switching_penalty,
+    evaluate_schedule
 )
 
 
@@ -35,6 +38,45 @@ def create_initial_state():
         schedule=tuple(create_schedule()),
         last_category=None,
         g=0
+    )
+
+
+# Starting state for replanning at `current_slot`, which must be a day
+# boundary (0, 4, ..., TOTAL_SLOTS). Work before `current_slot` is assumed done
+# as planned and is kept exactly, including empty slots; everything from
+# `current_slot` on is cleared so it can be planned again.
+#
+# g is the penalty already incurred by the finished tasks: their lateness,
+# preference and switching penalties. Tasks not finished yet are not charged,
+# because the search may still place them. Only when `current_slot` is the end
+# of the horizon is the state terminal, and then their unfinished penalties
+# are added once, exactly as get_successors does on reaching a terminal state.
+def create_partial_state(original_schedule, tasks, current_slot):
+    validate_day_boundary(current_slot)
+    validate_schedule(original_schedule, tasks)
+
+    # A valid schedule never has a task across a day boundary, but replanning
+    # relies on it, so a task cut in two by current_slot is rejected rather
+    # than silently dropped or repeated
+    if 0 < current_slot < TOTAL_SLOTS:
+        before, after = original_schedule[current_slot - 1], original_schedule[current_slot]
+
+        if before is not None and before == after:
+            raise ValueError(f"task {before} is only partly done at slot {current_slot}")
+
+    partial = list(original_schedule[:current_slot]) + \
+        [None] * (TOTAL_SLOTS - current_slot)
+    completed = frozenset(task_id for task_id in partial if task_id is not None)
+    completed_tasks = [task for task in tasks if task.id in completed]
+
+    return State(
+        slot=current_slot,
+        completed=completed,
+        schedule=tuple(partial),
+        # A day boundary breaks the run of adjacent tasks
+        last_category=None,
+        g=evaluate_schedule(partial, completed_tasks)
+            + terminal_cost(current_slot, completed, tasks)
     )
 
 

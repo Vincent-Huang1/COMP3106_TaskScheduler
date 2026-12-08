@@ -19,6 +19,7 @@ from environment import NUM_DAYS, SLOTS_PER_DAY, create_availability
 from generator import WORKLOAD_SIZES, generate_tasks
 from greedy import greedy_schedule
 from beam import BEAM_WIDTHS, DEFAULT_BEAM_WIDTH, beam_search
+from reschedule import REPLAN_SLOT, introduce_interruption, reschedule
 
 # A* is optional until astar.py exists. Without it the experiments still run,
 # but there are no A* rows and no optimality gaps. Only a missing astar.py is
@@ -49,6 +50,13 @@ ABLATIONS = [
 # the 5 task scenario the first five tasks of the 8 task one.
 def scenario_seed(size, index):
     return size * 1000 + index
+
+
+# Seed for a scenario's interruption. Offset from the task seed so the
+# blocked slots are not drawn from the same random stream as the tasks, and
+# still unique, since there are far fewer than 500 scenarios per size.
+def interruption_seed(size, index):
+    return scenario_seed(size, index) + 500
 
 
 # -------------------------------------------------------------------------
@@ -304,6 +312,115 @@ def ablation_experiment(sizes, count, width, include_astar):
     return rows
 
 
+# Adaptive rescheduling. Each algorithm plans the week, two future slots
+# from `replan_slot` on are then blocked (the same two for every algorithm in
+# a scenario), and the same algorithm replans from its own original
+# schedule. Work before `replan_slot` is kept exactly as planned.
+#
+# Different algorithms usually plan different first days, so they replan
+# from different completed-work prefixes. These rows measure each
+# algorithm's end-to-end adaptation, not identical replanning problems.
+# Scenarios where the interruption only hits empty slots are kept.
+def rescheduling_experiment(sizes, count, widths, include_astar, replan_slot=REPLAN_SLOT):
+    rows = []
+    chosen = algorithms(widths, include_astar)
+
+    for size in sizes:
+        print(f"rescheduling: {count} scenarios with {size} tasks")
+
+        for index in range(count):
+            seed = scenario_seed(size, index)
+            tasks = generate_tasks(size, seed)
+            availability = create_availability()
+            _, blocked = introduce_interruption(availability, replan_slot,
+                                                interruption_seed(size, index))
+
+            for name, width, runner in chosen:
+                original, original_info = timed_run(runner, tasks, availability)
+                result = reschedule(original, tasks, availability, replan_slot, blocked,
+                                    algorithm="beam" if width is not None else name,
+                                    time_limit=ASTAR_TIME_LIMIT,
+                                    beam_width=width or DEFAULT_BEAM_WIDTH)
+
+                before = schedule_metrics(original, tasks)
+                after = schedule_metrics(result.schedule, tasks)
+                hit = [original[slot] for slot in blocked if original[slot] is not None]
+
+                rows.append({
+                    "size": size,
+                    "scenario": index,
+                    "seed": seed,
+                    "algorithm": name,
+                    "beam_width": width,
+                    "replan_slot": replan_slot,
+                    "blocked_slots": " ".join(str(slot) for slot in blocked),
+                    "affected_slots": len(hit),
+                    "affected_tasks": len(set(hit)),
+                    "tasks_done_before_replan": len(
+                        {task_id for task_id in original[:replan_slot] if task_id is not None}),
+                    "original_penalty": result.original_penalty,
+                    "original_runtime_s": original_info["runtime_s"],
+                    "original_timed_out": original_info["timed_out"],
+                    "revised_penalty": result.revised_penalty,
+                    "penalty_change": result.penalty_change,
+                    "replan_runtime_s": round(result.runtime_s, 6),
+                    "states_expanded": result.states_expanded,
+                    "timed_out": result.timed_out,
+                    "moved_tasks": len(result.moved),
+                    "dropped_tasks": len(result.dropped),
+                    "added_tasks": len(result.added),
+                    "original_on_time_pct": before["on_time_pct"],
+                    "revised_on_time_pct": after["on_time_pct"],
+                    "original_unfinished": before["unfinished_tasks"],
+                    "revised_unfinished": after["unfinished_tasks"],
+                    "revised_late_tasks": after["late_tasks"]
+                })
+
+                # The revised schedule keeps the optimal plan's past and only
+                # loses slots, so it can never beat a proven optimum
+                if name == "astar" and original_info["timed_out"] is False \
+                        and result.penalty_change < 0:
+                    print(f"WARNING: replanning beat the A* optimum on size {size} "
+                          f"seed {seed} ({result.revised_penalty} < "
+                          f"{result.original_penalty})")
+
+    return rows
+
+
+# One line per workload size and algorithm
+def summarize_rescheduling(rows):
+    groups = {}
+
+    for row in rows:
+        groups.setdefault((row["size"], row["algorithm"]), []).append(row)
+
+    summary = []
+
+    for (size, algorithm), group in groups.items():
+        summary.append({
+            "size": size,
+            "algorithm": algorithm,
+            "runs": len(group),
+            "disrupted_runs": sum(1 for row in group if row["affected_slots"] > 0),
+            "mean_affected_slots": mean_of(group, "affected_slots"),
+            "mean_original_penalty": mean_of(group, "original_penalty"),
+            "mean_revised_penalty": mean_of(group, "revised_penalty"),
+            "mean_penalty_change": mean_of(group, "penalty_change"),
+            "mean_replan_runtime_ms": mean_of(group, "replan_runtime_s", scale=1000),
+            "mean_states_expanded": mean_of(group, "states_expanded"),
+            "original_timeouts": sum(1 for row in group if row["original_timed_out"]),
+            "replan_timeouts": sum(1 for row in group if row["timed_out"]),
+            "mean_moved": mean_of(group, "moved_tasks"),
+            "mean_dropped": mean_of(group, "dropped_tasks"),
+            "mean_added": mean_of(group, "added_tasks"),
+            "mean_original_on_time_pct": mean_of(group, "original_on_time_pct"),
+            "mean_revised_on_time_pct": mean_of(group, "revised_on_time_pct"),
+            "mean_revised_unfinished": mean_of(group, "revised_unfinished")
+        })
+
+    return summary
+
+
 # -------------------------------------------------------------------------
 # Summaries and output
 # -------------------------------------------------------------------------
@@ -381,14 +498,20 @@ def print_table(rows, fields):
 
 def main():
     parser = argparse.ArgumentParser(description="Run the scheduling experiments.")
-    parser.add_argument("--experiments", nargs="+", default=["comparison", "ablation"],
-                        choices=["comparison", "ablation"])
+    parser.add_argument("--experiments", nargs="+",
+                        default=["comparison", "ablation", "rescheduling"],
+                        choices=["comparison", "ablation", "rescheduling"])
     parser.add_argument("--sizes", nargs="+", type=int, default=WORKLOAD_SIZES)
     parser.add_argument("--scenarios", type=int, default=SCENARIOS_PER_SIZE,
                         help="seeded scenarios per workload size")
     parser.add_argument("--widths", nargs="+", type=int, default=BEAM_WIDTHS,
                         help="beam widths for the comparison")
     parser.add_argument("--ablation-width", type=int, default=DEFAULT_BEAM_WIDTH)
+    parser.add_argument("--reschedule-widths", nargs="+", type=int,
+                        default=[DEFAULT_BEAM_WIDTH],
+                        help="beam widths for the rescheduling experiment")
+    parser.add_argument("--replan-slot", type=int, default=REPLAN_SLOT,
+                        help="day boundary to replan at (default 8, start of day 3)")
     parser.add_argument("--no-astar", action="store_true", help="leave A* out")
     parser.add_argument("--out", default=RESULTS_DIR)
     args = parser.parse_args()
@@ -424,6 +547,21 @@ def main():
         print_table(summary, ["size", "algorithm", "config", "mean_penalty",
                               "mean_preference_violations", "mean_category_switches",
                               "mean_on_time_pct", "mean_unfinished"])
+        print()
+
+    if "rescheduling" in args.experiments:
+        rows = rescheduling_experiment(args.sizes, args.scenarios, args.reschedule_widths,
+                                       include_astar, args.replan_slot)
+        summary = summarize_rescheduling(rows)
+
+        write_csv(rows, os.path.join(args.out, "rescheduling.csv"))
+        write_csv(summary, os.path.join(args.out, "rescheduling_summary.csv"))
+        print()
+        print_table(summary, ["size", "algorithm", "disrupted_runs",
+                              "mean_original_penalty", "mean_revised_penalty",
+                              "mean_penalty_change", "mean_replan_runtime_ms",
+                              "mean_states_expanded", "replan_timeouts",
+                              "mean_moved", "mean_dropped", "mean_added"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from environment import (
 from generator import generate_tasks
 from greedy import greedy_schedule
 from cost import evaluate_schedule, task_slots, unfinished_penalty
-from search import State, create_initial_state, get_successors, is_goal
+from search import State, create_initial_state, create_partial_state, get_successors, is_goal
 from experiments import penalty_weights, comparison_experiment, ablation_experiment
 from astar import (
     AStarResult,
@@ -681,6 +681,38 @@ def test_ablation_experiment_runs_with_astar():
         if row["algorithm"] == "astar":
             assert row["timed_out"] is False
             assert row["planned_penalty"] <= row["total_penalty"]
+
+
+# -------------------------------------------------------------------------
+# Starting from a partial state (adaptive rescheduling)
+# -------------------------------------------------------------------------
+
+def test_explicit_initial_state_matches_the_default():
+    for seed in range(5):
+        tasks = generate_tasks(8, seed)
+        availability = create_availability()
+
+        explicit = astar_search(tasks, availability, initial_state=create_initial_state())
+        default = astar_search(tasks, availability)
+
+        assert (explicit.schedule, explicit.penalty, explicit.states_expanded) == \
+            (default.schedule, default.penalty, default.states_expanded)
+
+
+def test_partial_state_penalty_covers_past_and_future():
+    tasks = generate_tasks(8, 13)
+    availability = create_availability()
+    original = greedy_schedule(tasks, availability)
+    state = create_partial_state(original, tasks, 8)
+
+    result = astar_search(tasks, availability, initial_state=state)
+
+    assert result.timed_out is False
+    assert result.schedule[:8] == original[:8]
+    assert result.penalty == evaluate_schedule(result.schedule, tasks)
+    assert result.penalty >= state.g
+    assert result.penalty <= evaluate_schedule(greedy_schedule(tasks, availability, state),
+                                               tasks)
 
 
 if __name__ == "__main__":

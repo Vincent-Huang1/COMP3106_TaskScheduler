@@ -60,7 +60,9 @@ def select_beam(states, tasks, beam_width):
 # wait in the group for the slot they reach.
 # Skipping a slot is always a successor, so the search always reaches the end
 # of the horizon and always returns a complete schedule.
-def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH):
+# With an `initial_state` (from create_partial_state) the search starts from
+# it at its slot, so the work it has already decided is kept.
+def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH, initial_state=None):
     if beam_width < 1:
         raise ValueError("beam width must be at least 1")
 
@@ -71,11 +73,13 @@ def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH):
     # waiting[slot] holds the states that still have to decide about `slot`.
     # waiting[TOTAL_SLOTS] collects the finished schedules.
     waiting = [[] for _ in range(TOTAL_SLOTS + 1)]
-    waiting[0].append(create_initial_state())
+    initial = create_initial_state() if initial_state is None else initial_state
+    waiting[initial.slot].append(initial)
 
     states_expanded = 0
 
-    for slot in range(TOTAL_SLOTS):
+    # A terminal initial state skips the loop and is returned as it is
+    for slot in range(initial.slot, TOTAL_SLOTS):
         beam = select_beam(waiting[slot], tasks, beam_width)
         waiting[slot] = []
 

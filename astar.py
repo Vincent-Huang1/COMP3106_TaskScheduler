@@ -56,7 +56,11 @@ def is_new_or_cheaper(state, best_g):
 # The time limit covers the greedy start and the search. If it runs out
 # first, the incumbent is returned with timed_out=True. The incumbent is
 # always a complete, legal schedule, never a partial search state.
-def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
+#
+# With an `initial_state` (from create_partial_state) the search and the
+# greedy incumbent both start from it, so the work it has already decided is
+# kept in every schedule returned, and the penalty covers past and future.
+def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT, initial_state=None):
     if time_limit < 0:
         raise ValueError("time limit must not be negative")
 
@@ -69,7 +73,7 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
     tasks = list(tasks)
     availability = list(availability)
 
-    best_schedule = greedy_schedule(tasks, availability)
+    best_schedule = greedy_schedule(tasks, availability, initial_state)
     best_penalty = evaluate_schedule(best_schedule, tasks)
     states_expanded = 0
 
@@ -81,11 +85,13 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
             timed_out=timed_out
         )
 
-    initial = create_initial_state()
+    initial = create_initial_state() if initial_state is None else initial_state
     best_g = {equivalence_key(initial): initial.g}
     frontier = []
     counter = 0
 
+    # A terminal initial state has f = g = the incumbent penalty, so it is
+    # never queued and nothing is expanded
     if f_score(initial, tasks) < best_penalty:
         heapq.heappush(frontier, queue_entry(initial, tasks, counter))
         counter += 1

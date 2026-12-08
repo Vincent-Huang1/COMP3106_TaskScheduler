@@ -6,7 +6,7 @@ from environment import (
 )
 from generator import generate_tasks
 from cost import evaluate_schedule, task_slots
-from search import create_initial_state, get_successors, is_goal
+from search import create_initial_state, create_partial_state, get_successors, is_goal
 from beam import (
     BEAM_WIDTHS,
     DEFAULT_BEAM_WIDTH,
@@ -246,6 +246,33 @@ def test_task_order_does_not_change_the_penalty_found_with_unlimited_width():
     backward = beam_search(list(reversed(tasks)), availability, UNLIMITED)
 
     assert forward.penalty == backward.penalty
+
+
+# -------------------------------------------------------------------------
+# Starting from a partial state (adaptive rescheduling)
+# -------------------------------------------------------------------------
+
+def test_explicit_initial_state_matches_the_default():
+    for seed in range(5):
+        tasks = generate_tasks(8, seed)
+        availability = create_availability()
+
+        assert beam_search(tasks, availability, initial_state=create_initial_state()) == \
+            beam_search(tasks, availability)
+
+
+def test_partial_state_is_kept_and_only_the_future_is_searched():
+    tasks = generate_tasks(8, 12)
+    availability = create_availability()
+    original = beam_search(tasks, availability).schedule
+    state = create_partial_state(original, tasks, 8)
+
+    result = beam_search(tasks, availability, UNLIMITED, initial_state=state)
+
+    assert result.schedule[:8] == original[:8]
+    assert result.penalty == evaluate_schedule(result.schedule, tasks)
+    # Unlimited width from the original's own past finds it again or better
+    assert result.penalty <= evaluate_schedule(original, tasks)
 
 
 if __name__ == "__main__":

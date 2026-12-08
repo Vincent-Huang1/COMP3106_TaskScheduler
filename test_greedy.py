@@ -8,6 +8,7 @@ from environment import (
 from generator import generate_tasks
 from greedy import greedy_schedule
 from cost import evaluate_schedule, task_slots
+from search import create_initial_state, create_partial_state
 
 EMPTY = [None] * TOTAL_SLOTS
 
@@ -207,6 +208,44 @@ def test_integration_with_evaluate_schedule():
     #   switches: math -> reading between slots 0 and 1, same day          -> 1
     #   nothing unfinished
     assert evaluate_schedule(schedule, tasks) == 0 + 1 + 0 + 1 + 1 + 1
+
+
+# -------------------------------------------------------------------------
+# Starting from a partial state (adaptive rescheduling)
+# -------------------------------------------------------------------------
+
+def test_explicit_initial_state_matches_the_default():
+    for seed in range(5):
+        tasks = generate_tasks(8, seed)
+        availability = create_availability()
+
+        assert greedy_schedule(tasks, availability, create_initial_state()) == \
+            greedy_schedule(tasks, availability)
+
+
+def test_partial_state_keeps_the_past_and_skips_completed_tasks():
+    tasks = [
+        Task(0, 1, 1, 5, "math", "early"),
+        Task(1, 1, 2, 1, "math", "early"),
+        Task(2, 2, 20, 1, "coding", "early")
+    ]
+    # Task 1 was done at slot 2; slots 0, 1 and 3 were left empty
+    original = list(EMPTY)
+    original[2] = 1
+    original[12] = original[13] = 2
+
+    state = create_partial_state(original, tasks, 4)
+    availability = create_availability()
+    availability[4] = False
+
+    schedule = greedy_schedule(tasks, availability, state)
+
+    # The past is untouched even though task 0 would fit at slot 0
+    assert schedule[:4] == [None, None, 1, None]
+    # Most urgent first from slot 5, since slot 4 is now unavailable
+    assert schedule[5] == 0
+    assert schedule[6:8] == [2, 2]
+    assert schedule.count(1) == 1
 
 
 if __name__ == "__main__":

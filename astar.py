@@ -56,7 +56,15 @@ def is_new_or_cheaper(state, best_g):
 # The time limit covers the greedy start and the search. If it runs out
 # first, the incumbent is returned with timed_out=True. The incumbent is
 # always a complete, legal schedule, never a partial search state.
-def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
+#
+# With an `initial_state` (from create_partial_state) the search and the
+# greedy incumbent both start from it, so the work it has already decided is
+# kept in every schedule returned, and the penalty covers past and future.
+#
+# `trace` is an optional search_trace.SearchTrace that records expansions,
+# successor outcomes and incumbent changes; it never changes a decision.
+def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT, initial_state=None,
+                 trace=None):
     if time_limit < 0:
         raise ValueError("time limit must not be negative")
 
@@ -69,11 +77,14 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
     tasks = list(tasks)
     availability = list(availability)
 
-    best_schedule = greedy_schedule(tasks, availability)
+    best_schedule = greedy_schedule(tasks, availability, initial_state)
     best_penalty = evaluate_schedule(best_schedule, tasks)
     states_expanded = 0
 
     def result(timed_out):
+        if trace is not None:
+            trace.astar_finish(best_schedule, best_penalty, states_expanded, timed_out)
+
         return AStarResult(
             schedule=list(best_schedule),
             penalty=best_penalty,
@@ -81,14 +92,21 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
             timed_out=timed_out
         )
 
-    initial = create_initial_state()
+    initial = create_initial_state() if initial_state is None else initial_state
     best_g = {equivalence_key(initial): initial.g}
     frontier = []
     counter = 0
 
+    if trace is not None:
+        trace.astar_start(initial, best_schedule, best_penalty)
+
+    # A terminal initial state has f = g = the incumbent penalty, so it is
+    # never queued and nothing is expanded
     if f_score(initial, tasks) < best_penalty:
         heapq.heappush(frontier, queue_entry(initial, tasks, counter))
         counter += 1
+    elif trace is not None:
+        trace.astar_bound(f_score(initial, tasks), best_penalty)
 
     while frontier:
         if out_of_time():
@@ -98,14 +116,21 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
 
         # A cheaper path to the same key was found after this entry was queued
         if g > best_g[equivalence_key(state)]:
+            if trace is not None:
+                trace.astar_stale()
             continue
 
         # Every remaining entry has f at least this large, so none of them
         # can beat the incumbent: it is optimal
         if f >= best_penalty:
+            if trace is not None:
+                trace.astar_bound(f, best_penalty)
             break
 
         states_expanded += 1
+
+        if trace is not None:
+            trace.astar_expand(state, f, best_penalty, len(frontier))
 
         for successor in get_successors(state, tasks, availability):
             # Stop part way through rather than finish an expansion late;
@@ -115,19 +140,39 @@ def astar_search(tasks, availability, time_limit=DEFAULT_TIME_LIMIT):
 
             # Terminal states already include their unfinished penalties in g
             if is_goal(successor):
-                if successor.g < best_penalty:
+                improved = successor.g < best_penalty
+
+                if improved:
                     best_schedule = list(successor.schedule)
                     best_penalty = successor.g
+
+                if trace is not None:
+                    trace.astar_successor(state, successor,
+                                          "improved" if improved else "terminal", successor.g)
                 continue
 
-            if f_score(successor, tasks) >= best_penalty:
+            successor_f = f_score(successor, tasks)
+
+            if successor_f >= best_penalty:
+                if trace is not None:
+                    trace.astar_successor(state, successor, "pruned", successor_f)
                 continue
 
             if not is_new_or_cheaper(successor, best_g):
+                if trace is not None:
+                    trace.astar_successor(state, successor, "dominated", successor_f)
                 continue
+
+            if trace is not None:
+                cheaper = equivalence_key(successor) in best_g
+                trace.astar_successor(state, successor,
+                                      "cheaper_path" if cheaper else "queued", successor_f)
 
             best_g[equivalence_key(successor)] = successor.g
             heapq.heappush(frontier, queue_entry(successor, tasks, counter))
             counter += 1
+
+        if trace is not None:
+            trace.astar_expanded(frontier, best_g, equivalence_key, best_penalty)
 
     return result(timed_out=False)

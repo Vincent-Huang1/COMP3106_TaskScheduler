@@ -452,6 +452,36 @@ def plot_ablation(rows, algorithm, path):
     plt.close(fig)
 
 
+# Adaptive rescheduling: how much the penalty rose after replanning, and how
+# many tasks each algorithm moved to absorb the interruption
+def plot_rescheduling_summary(rows, path):
+    plt = pyplot()
+    sizes = sorted({row["size"] for row in rows})
+    algorithms = ordered_algorithms(row["algorithm"] for row in rows)
+
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4.4))
+    fig.subplots_adjust(top=0.76, wspace=0.25)
+
+    grouped_columns(left, rows, "penalty_change", sizes, algorithms)
+    left.set_title("Penalty change after replanning", loc="left", fontsize=10, color=TEXT)
+
+    # Replanning a non-optimal plan can make it cheaper, so negatives are
+    # allowed: rescale to fit the bars and whiskers instead of starting at 0
+    if any(row["penalty_change"] < 0 for row in rows):
+        left.autoscale(enable=True, axis="y")
+        left.axhline(0, color=BASELINE, linewidth=1, zorder=2)
+
+    grouped_columns(right, rows, "moved_tasks", sizes, algorithms)
+    right.set_title("Tasks moved per scenario", loc="left", fontsize=10, color=TEXT)
+
+    title(fig, "Adaptive rescheduling after two blocked future slots",
+          f"Mean of {scenario_count(rows)} seeded scenarios per size; whiskers show "
+          "the 95% CI. Each algorithm replans its own original schedule.")
+    legend_above(fig, *left.get_legend_handles_labels())
+    save(fig, path)
+    plt.close(fig)
+
+
 # -------------------------------------------------------------------------
 # Schedules
 # -------------------------------------------------------------------------
@@ -632,6 +662,7 @@ def plot_rescheduling(before, after, tasks, availability_before, availability_af
 def make_graphs(results, figures):
     comparison_path = os.path.join(results, "comparison.csv")
     ablation_path = os.path.join(results, "ablation.csv")
+    rescheduling_path = os.path.join(results, "rescheduling.csv")
 
     if os.path.exists(comparison_path):
         rows = load_rows(comparison_path)
@@ -651,6 +682,10 @@ def make_graphs(results, figures):
         for algorithm in ordered_algorithms(row["algorithm"] for row in rows):
             plot_ablation(rows, algorithm,
                           os.path.join(figures, f"ablation_{algorithm}.png"))
+
+    if os.path.exists(rescheduling_path):
+        plot_rescheduling_summary(load_rows(rescheduling_path),
+                                  os.path.join(figures, "rescheduling_summary.png"))
 
 
 # Runs every algorithm on one seeded scenario, prints the schedules as text
@@ -682,6 +717,60 @@ def show_scenario(size, index, figures):
                    heading=f"Schedules for {size} tasks (seed {seed})")
 
 
+# One algorithm's original plan for a seeded scenario, the same interruption
+# the rescheduling experiment uses, and the replanned week, drawn side by side
+def show_rescheduling(size, index, algorithm, figures, replan_slot=None):
+    from experiments import (ASTAR_TIME_LIMIT, algorithms, scenario_seed,
+                             interruption_seed)
+    from beam import BEAM_WIDTHS, DEFAULT_BEAM_WIDTH
+    from generator import generate_tasks
+    from reschedule import REPLAN_SLOT, introduce_interruption, reschedule
+
+    replan_slot = REPLAN_SLOT if replan_slot is None else replan_slot
+    seed = scenario_seed(size, index)
+    tasks = generate_tasks(size, seed)
+    availability = create_availability()
+    _, blocked = introduce_interruption(availability, replan_slot,
+                                        interruption_seed(size, index))
+
+    widths = sorted(set(BEAM_WIDTHS) | {DEFAULT_BEAM_WIDTH})
+    runners = {name: (width, runner) for name, width, runner
+               in algorithms(widths, include_astar=True)}
+
+    if algorithm not in runners:
+        raise ValueError(f"unknown algorithm {algorithm!r}; choose from {sorted(runners)}")
+
+    width, runner = runners[algorithm]
+    original = runner(tasks, availability)[0]
+    result = reschedule(original, tasks, availability, replan_slot, blocked,
+                        algorithm="beam" if width is not None else algorithm,
+                        time_limit=ASTAR_TIME_LIMIT,
+                        beam_width=width or DEFAULT_BEAM_WIDTH)
+
+    day = replan_slot // SLOTS_PER_DAY + 1
+
+    print(f"{algorithm_label(algorithm)}, {size} tasks, seed {seed}: replanning at "
+          f"slot {replan_slot} (start of day {day}), blocked slots {list(blocked)}")
+    print()
+    print("Before")
+    print(format_schedule(original, tasks, availability))
+    print()
+    print("After")
+    print(format_schedule(result.schedule, tasks, result.availability))
+    print()
+    print(f"penalty {result.original_penalty} -> {result.revised_penalty} "
+          f"({result.penalty_change:+d}); moved {list(result.moved)}, "
+          f"dropped {list(result.dropped)}, added {list(result.added)}")
+
+    path = os.path.join(figures, f"rescheduling_{algorithm}_{size}_tasks_seed_{seed}.png")
+    plot_rescheduling(original, result.schedule, tasks, availability, result.availability,
+                      path, heading=f"Adaptive rescheduling: {algorithm_label(algorithm)}, "
+                                    f"{size} tasks (seed {seed}), replanned at the start "
+                                    f"of day {day}")
+
+    return result, path
+
+
 def main():
     parser = argparse.ArgumentParser(description="Draw schedules and experiment graphs.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -695,10 +784,23 @@ def main():
     scenario.add_argument("--scenario", type=int, default=0)
     scenario.add_argument("--out", default=FIGURES_DIR)
 
+    replan = commands.add_parser("reschedule",
+                                 help="one algorithm's schedule before and after an interruption")
+    replan.add_argument("--size", type=int, default=8)
+    replan.add_argument("--scenario", type=int, default=0)
+    replan.add_argument("--algorithm", default="astar",
+                        help="greedy, astar or beam_<width> (default astar)")
+    replan.add_argument("--replan-slot", type=int, default=None,
+                        help="day boundary to replan at (default 8, start of day 3)")
+    replan.add_argument("--out", default=FIGURES_DIR)
+
     args = parser.parse_args()
 
     if args.command == "graphs":
         make_graphs(args.results, args.out or os.path.join(args.results, "figures"))
+    elif args.command == "reschedule":
+        show_rescheduling(args.size, args.scenario, args.algorithm, args.out,
+                          args.replan_slot)
     else:
         show_scenario(args.size, args.scenario, args.out)
 

@@ -20,7 +20,10 @@ def selection_key(task):
 # With an `initial_state` (a search State, e.g. from create_partial_state)
 # the slots it has already decided are kept, its completed tasks are left
 # out, and the walk starts at its slot.
-def greedy_schedule(tasks, availability, initial_state=None):
+#
+# `trace` is an optional search_trace.SearchTrace that records each slot's
+# decision; it never changes one.
+def greedy_schedule(tasks, availability, initial_state=None, trace=None):
     # Work on copies so the caller's task list and availability are untouched
     availability = list(availability)
 
@@ -40,13 +43,24 @@ def greedy_schedule(tasks, availability, initial_state=None):
         # Nothing fits here, so leave the slot empty and try the next one.
         # Later slots may still fit a task, so we do not stop early.
         if not feasible:
+            if trace is not None:
+                trace.greedy_slot(slot, remaining, [], None, schedule)
+
             slot += 1
             continue
 
         chosen = min(feasible, key=selection_key)
 
         place_task(chosen, slot, schedule, availability)
+
+        if trace is not None:
+            trace.greedy_slot(slot, remaining, sorted(feasible, key=selection_key),
+                              chosen, schedule)
+
         remaining.remove(chosen)
         slot += chosen.duration
+
+    if trace is not None:
+        trace.greedy_finish(schedule)
 
     return schedule

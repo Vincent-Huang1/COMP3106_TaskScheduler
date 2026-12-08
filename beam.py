@@ -62,7 +62,10 @@ def select_beam(states, tasks, beam_width):
 # of the horizon and always returns a complete schedule.
 # With an `initial_state` (from create_partial_state) the search starts from
 # it at its slot, so the work it has already decided is kept.
-def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH, initial_state=None):
+# `trace` is an optional search_trace.SearchTrace that records each slot's
+# candidates, duplicates, kept and dropped states; it never changes a decision.
+def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH, initial_state=None,
+                trace=None):
     if beam_width < 1:
         raise ValueError("beam width must be at least 1")
 
@@ -81,16 +84,32 @@ def beam_search(tasks, availability, beam_width=DEFAULT_BEAM_WIDTH, initial_stat
     # A terminal initial state skips the loop and is returned as it is
     for slot in range(initial.slot, TOTAL_SLOTS):
         beam = select_beam(waiting[slot], tasks, beam_width)
+
+        if trace is not None:
+            # The full duplicate-free ranking, from select_beam itself
+            ranking = select_beam(waiting[slot], tasks, len(waiting[slot]))
+            trace.beam_slot(slot, waiting[slot], ranking, beam, beam_width)
+
         waiting[slot] = []
 
         for state in beam:
             states_expanded += 1
+            successors = get_successors(state, tasks, availability)
 
-            for successor in get_successors(state, tasks, availability):
+            if trace is not None:
+                trace.beam_expand(state, successors)
+
+            for successor in successors:
                 waiting[successor.slot].append(successor)
+
+        if trace is not None:
+            trace.beam_slot_done(waiting)
 
     # Terminal states already include their unfinished penalties in g
     best = min(waiting[TOTAL_SLOTS], key=lambda state: state.g)
+
+    if trace is not None:
+        trace.beam_finish(best, len(waiting[TOTAL_SLOTS]), states_expanded)
 
     return BeamResult(
         schedule=list(best.schedule),

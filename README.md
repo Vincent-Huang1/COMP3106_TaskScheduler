@@ -10,6 +10,111 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
+## Demo GUI
+
+An interactive, local web interface for presenting the project. It needs
+nothing beyond the Python standard library: no install step, no build step,
+no internet connection.
+
+```
+python3 demo.py                    # starts http://127.0.0.1:8765 and opens the browser
+python3 demo.py --port 9000        # another port (the next free one is tried if it is taken)
+python3 demo.py --no-browser       # start the server only
+python3 demo.py --results-root DIR # read experiment CSVs from DIR/results*/ instead
+```
+
+Stop it with Ctrl+C. It listens on 127.0.0.1 only.
+
+### Architecture
+
+```
+demo.py              starts the server
+gui/server.py        standard-library HTTP server: static files + JSON endpoints
+gui/api.py           validates requests and calls the project's modules
+gui/static/          HTML, CSS and plain JavaScript modules (no framework)
+search_trace.py      optional recorder for the Search Explorer
+```
+
+Every schedule, penalty, metric and search event in the interface is
+computed by the existing Python code (`generator`, `cost`, `greedy`, `astar`,
+`beam`, `reschedule`, `experiments`). The JavaScript only draws what the API
+returns; it contains no scheduling logic. Penalty breakdowns per task are
+derived from `cost.py` and always sum to `evaluate_schedule`.
+
+### Views
+
+- **Planner**: generate a 5, 8 or 12 task workload from a seed, block or
+  unblock slots by clicking them, and compare greedy, A* and beam search on
+  the same tasks. Shows the week calendar (hover a task for its penalty
+  contributions), the task list, and a comparison table with the penalty
+  breakdown, optimality gap, on-time rate, states expanded and runtime. A*
+  is marked "Proven optimal" or "Timed out".
+- **Search Explorer**: replays an instrumented run step by step (play,
+  pause, step, jump, speed, timeline; Space and arrow keys work).
+  Greedy shows each slot's feasible tasks and its earliest-deadline choice.
+  A* shows the expanded state with g + h = f, its successors and what
+  happened to each (queued, dominated, pruned, new incumbent), the lowest-f
+  part of the frontier, and a chart of f against the incumbent that ends
+  where optimality is proven (or where the time limit ran out). Beam search
+  shows the slot buckets, the ranked candidates with the width cut,
+  merged duplicates and the states dropped. Any listed state can be
+  clicked to inspect its partial schedule.
+- **Rescheduling**: pick which algorithm made the original plan, which one
+  replans, and the day boundary to replan from; then click two future slots
+  (or draw them from a seed) and press Replan. This calls
+  `reschedule.reschedule()` and animates the real difference: interrupted
+  slots, moved tasks, dropped and added tasks. Elapsed days are locked and
+  cannot be interrupted. Before and after can be shown side by side.
+- **Experiments**: charts and tables of the CSV files `experiments.py`
+  writes, using its own summaries. Folders with fewer than 30 scenarios per
+  size are labelled as smoke tests. The view never runs experiments itself;
+  with no CSV files it shows the commands below.
+
+### Presets
+
+The sidebar holds four presets that load a scenario and the matching view.
+Their outcomes are computed live each time; the reference values in
+`gui/api.py` are only used to say whether the live result matches them.
+
+1. Small educational workload: 5 tasks, seed 5000, opens the Search Explorer.
+2. Beam search limitations: 12 tasks, seed 12000, beam widths 10, 20, 40 and 160.
+3. Intelligent scheduling improvement: 12 tasks, seed 12001, greedy against A* and beam.
+4. Adaptive rescheduling: 12 tasks, seed 12001, replan from Wednesday (slot 8)
+   with interruption seed 12501 (the workload seed + 500, as in `experiments.py`).
+
+### Experiment results for the Experiments view
+
+```
+python3 experiments.py --scenarios 3 --out results_smoke   # quick smoke test
+python3 experiments.py                                      # final run, 30 scenarios per size
+```
+
+The view reads `results/` and every `results_*/` folder; reload the view
+after a run.
+
+### Search instrumentation
+
+`greedy_schedule`, `astar_search` and `beam_search` accept an optional
+`trace` argument (default `None`). With no trace, each hook is a single
+`if trace is not None` check, so results and runtimes are unchanged
+(benchmarked: no measurable difference). When a `SearchTrace` is passed,
+the algorithms report events as they happen: no event is reconstructed or
+simulated afterwards, and tracing does not change the objective, the
+heuristic or any ranking (`test_search_trace.py` checks traced and
+untraced runs return identical results).
+
+Limitations of the visualization:
+
+- Traces are bounded. The first 400 steps are recorded in full, at most
+  40 successors or candidates per step are listed, and later steps are
+  kept only as totals (plus up to 20,000 expansion f values for the A* chart).
+  The Explorer says when this happens.
+- Runtimes in the Explorer come from the instrumented run and are slower
+  than normal; the Planner and Rescheduling views report uninstrumented
+  runtimes.
+- A* frontier lists show the lowest-f open states after each expansion,
+  not the whole queue.
+
 ## Tests
 
 Run the whole suite with pytest:
@@ -26,6 +131,8 @@ python3 test_beam.py
 python3 test_experiments.py
 python3 test_integration.py          # every algorithm on the same seeded workloads
 python3 test_reschedule.py           # partial states, interruptions, replanning
+python3 test_search_trace.py         # tracing never changes results; trace invariants
+python3 test_gui_api.py              # GUI API matches the core modules; HTTP server
 .venv/bin/python test_visualize.py   # figure tests are skipped without matplotlib
 ```
 

@@ -1,0 +1,40 @@
+\section{Discussion}
+
+\subsection{Limitations and future work}
+\begin{description}[leftmargin=0pt,style=unboxed,itemsep=2pt]
+\item[Small problem size.] \Astar{} never hit its time limit, so we did not test the case where
+  beam search is actually needed because \Astar{} is too slow. Future work could use longer
+  planning periods or more tasks until \Astar{} times out.
+\item[Weak heuristic.] The heuristic ignores tasks competing for the same slots. This is why
+  \Astar{} expands thousands of states with 12 tasks and why beam search makes early mistakes like
+  the one in \cref{fig:example}. A heuristic that accounts for how much free time is left before
+  each deadline would help both methods.
+\item[Penalty weights.] With our weights, the optimal plan sometimes skips low-priority tasks
+  instead of finishing them late. A real student may have to submit everything. The weights were
+  chosen by hand; future work could allow hard deadlines for some tasks or let users set the weights.
+\item[Random test data.] Tasks are randomly generated and their durations are known exactly. Real
+  workloads are less predictable, and testing with real student calendars would show whether a lower
+  penalty actually means a better week.
+\item[Simple rescheduling.] Replanning only happens at the start of a day, interruptions always
+  remove exactly two slots, and moving a task has no cost, so a replanned week can change more than a
+  user would like. Adding a small cost for moving tasks would make replanned schedules more stable.
+\end{description}
+
+\subsection{Implications}
+For a single student's week, finding the optimal schedule is cheap: \Astar{} does it in
+milliseconds, and its plans have less than a third of greedy's penalty with 8 and 12 tasks (under
+half with 5). The main benefit of search is in busy weeks, where it decides which work to give up
+based on priority instead of letting every task slip. Beam search is useful when the response time
+must stay predictable as the workload grows, and with $w=40$ it stays within about one point of
+optimal. Finally, the ablation shows that personal preferences can be added to the objective without
+hurting deadline performance much.
+
+\section{Conclusion}
+We modelled weekly study scheduling as a search problem (O1) and compared a greedy EDF baseline,
+\Astar{} and beam search on 90 random weeks (O2). \Astar{} found the optimal schedule quickly in every
+week, greedy's penalty was up to 3.6 times the optimum, and beam search stayed close to optimal, with
+the gap at 12 tasks shrinking from 6.0 to 1.0 points as the width grew from 10 to 40 (O3). Turning off
+the preference and switching penalties increased preference violations and subject switches by
+about 60--120\%, with little effect on deadlines (O4). After a mid-week interruption, the search-based planners
+replanned in milliseconds with smaller penalty increases than greedy, and moved fewer tasks with 8 and
+12 tasks (O5). All five objectives were met.

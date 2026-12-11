@@ -1,0 +1,75 @@
+\section{Introduction}
+
+\subsection{Background and motivation}
+Most students plan their week in a calendar app or in their head, and the usual rule is to work on
+whatever is due first. That works when there is enough time, but in busy weeks there is often more
+work than free time. A student then has to decide which tasks to hand in late or skip, and a simple
+``due first'' rule does not consider how important each task is. Students also tend to prefer
+certain kinds of work at certain times of day, and jumping between unrelated subjects costs time
+and focus.
+
+In this project we treat weekly study planning as a search problem. The week is split into 20 study
+slots, and every schedule gets a penalty for late tasks, unfinished tasks, tasks done at a
+non-preferred time of day, and switches between subjects. The goal is to find the schedule with the
+lowest total penalty. This lets us compare a simple rule against search methods from the course on
+exactly the same problem.
+
+\subsection{Objectives}
+\begin{enumerate}[label=\textbf{O\arabic*},leftmargin=2.2em]
+  \item Model weekly study scheduling with soft deadlines, priorities, day boundaries,
+        time-of-day preferences and switching costs as a state-space search problem.
+  \item Implement and compare three planners on that problem: a greedy earliest-deadline-first
+        baseline, \Astar{} search (exact) and beam search (approximate, with limited effort).
+  \item Measure how solution quality and running time change as the workload grows from 5 to 12
+        tasks and as the beam width changes.
+  \item Measure what the preference and switching penalties change in the schedules.
+  \item Evaluate how each planner adapts when an interruption removes study time mid-week.
+\end{enumerate}
+
+\subsection{Related work}
+\paragraph{Greedy scheduling.}
+Our baseline is earliest deadline first (EDF), which always works on the task that is due soonest.
+Liu and Layland~\cite{liu1973edf} showed that EDF meets every hard deadline whenever that is
+possible, but only when tasks can be interrupted and the processor is not overloaded. Our problem
+breaks these assumptions: tasks cannot be split, deadlines are soft, tasks have different
+priorities, and the 12-task weeks have more work than time. We therefore expected EDF to do well on
+light weeks and poorly on heavy ones, which is what our results in Section~4 show.
+
+\paragraph{\Astar{} search.}
+\Astar{}~\cite{hart1968astar,russell2020aima} always expands the state with the lowest $f=g+h$,
+and it is guaranteed to return an optimal solution if the heuristic $h$ never overestimates the
+remaining cost. We use \Astar{} as our exact method. Because it gives the best possible schedule for
+every test week, we can measure exactly how far the other two planners are from optimal.
+
+\paragraph{Beam search.}
+Beam search keeps only the best $w$ states at each step and discards the rest~\cite{russell2020aima},
+so its time and memory are limited, but it can miss the optimal solution. Ow and
+Morton~\cite{ow1988filtered} studied beam search for scheduling problems and found that it gives
+good schedules quickly, and Sabuncuoglu and Bayiz~\cite{sabuncuoglu1999jobshop} found it competitive
+with standard scheduling rules on job-shop problems. Those papers rank partial schedules with rules
+designed for their specific problems. In our version, beam search ranks states with the same
+$f=g+h$ as \Astar{}, so the only difference between the two methods is that beam search throws
+states away. This makes it easy to see how much quality is lost by limiting the search.
+
+\paragraph{Personal scheduling.}
+Refanidis and Yorke-Smith~\cite{refanidis2010individual} built a constraint-based system that
+schedules a person's activities while respecting their preferences, and PTIME~\cite{berry2011ptime}
+is a calendar assistant that learns how a user likes to schedule meetings. These systems use much
+richer models than ours (locations, meetings, learning from the user), but they do not compare
+simple, exact and approximate search methods on the same problem. Our switching penalty is
+motivated by psychology research showing that switching between tasks has a real mental
+cost~\cite{rubinstein2001switching}.
+
+\paragraph{Rescheduling.}
+Plans change after they are made. Vieira et al.~\cite{vieira2003rescheduling} describe common
+rescheduling strategies, including repairing an existing schedule when something unexpected
+happens. We use this kind of repair: when two study slots are lost partway through the week, the
+work already done is kept and only the rest of the week is planned again.
+
+\paragraph{What our project adds.}
+The methods above are well known. What our project adds is applying and comparing them on a
+student's weekly study plan with soft deadlines, priorities, time-of-day preferences and switching
+costs. In particular, we (i) design a beam search that groups states by time slot and shares
+\Astar{}'s state space and heuristic, (ii) measure every greedy and beam search result against the
+proven \Astar{} optimum on 90 test weeks, (iii) test what the preference and switching penalties
+actually change, and (iv) compare how each planner handles a mid-week interruption.

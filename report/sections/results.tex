@@ -1,0 +1,103 @@
+\section{Results}
+
+\subsection{Quantitative results}
+
+\paragraph{Solution quality.}
+\Cref{tab:comparison} summarizes all 90 weeks. \Astar{} finished every week well within its time
+limit (the slowest took 0.32\,s), so every gap is measured against the true optimum. Greedy never
+found the optimal schedule, and it gets much worse as the week gets busier: with 12 tasks its
+average penalty is 157.3, about 3.6 times the optimum of 43.4. Beam search stays close to optimal.
+With 5 tasks every width found the optimum in all 30 weeks, and with 8 tasks the average gap is
+below one point. With 12 tasks the gap shrinks from 6.0 to 2.7 to 1.0 as the width goes from 10 to
+20 to 40, and the number of weeks solved optimally rises from 12 to 18 to 24 out of 30. Widths 20
+and 40 never did worse than greedy; width 10 did in 2 of the 90 weeks.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Results over 30 weeks per workload size. Penalty: mean total penalty (lower is better)
+$\pm$ 95\% confidence interval. \emph{Optimal}: weeks where the planner matched \Astar{}'s optimum.
+\emph{Gap}: mean penalty above the optimum. \emph{Expanded}: mean number of states expanded.}
+\label{tab:comparison}
+\setlength{\tabcolsep}{4.5pt}
+\input{tables/comparison}
+\end{table}
+
+\paragraph{Why greedy loses.}
+Greedy never skips a task, so in a busy week important tasks get pushed past their deadlines: with
+12 tasks, 74\% of its penalty is lateness, with 5.4 late tasks per week. \Astar{} instead leaves a
+few low-priority tasks unfinished (2.5 per week, against greedy's 1.9) so that the important ones
+finish on time. As a result, 73\% of tasks finish on time with \Astar{}, against 39\% with greedy.
+This follows from our penalty weights: being three or more slots late costs at least as much as
+not doing the task at all.
+
+\paragraph{Running time.}
+Greedy takes under 0.05\,ms. \Astar{}'s work grows quickly with the number of tasks: it expands 53,
+132 and 1{,}453 states on average for 5, 8 and 12 tasks (49\,ms on average at 12 tasks). Beam search
+does at most $20w$ expansions no matter how many tasks there are. With 12 tasks, $w=40$ is about 3.6
+times faster than \Astar{} and within one penalty point of optimal (\cref{fig:beamwidth}).
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/beam_width_comparison}
+\caption{Effect of the beam width. Left: average gap to the \Astar{} optimum. Right: average running
+time. Doubling the width roughly doubles the time and, at 12 tasks, more than halves the gap.}
+\label{fig:beamwidth}
+\end{figure}
+
+\paragraph{Penalty ablation.}
+\Cref{fig:ablation} shows what happens when a penalty is turned off. Without the preference penalty,
+the number of slots spent outside the preferred time of day roughly doubles with 8 tasks (from 3.4
+to 7.3 per week). Without the switching penalty, the number of subject switches also roughly
+doubles (from 0.9 to 2.0). With 12 tasks both still rise, by about 60\%. The total penalty, scored
+with all terms, rises only slightly (for example from 43.4 to 46.4 with 12 tasks and no preference
+penalty). So these two penalties change the shape of the week without hurting deadlines much.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/ablation_astar}
+\caption{Penalty ablation with \Astar{}: schedules planned with one or both penalties turned off,
+then scored with the full penalty (whiskers: 95\% confidence intervals).}
+\label{fig:ablation}
+\end{figure}
+
+\paragraph{Rescheduling.}
+When two slots are blocked from Wednesday on, every planner's penalty goes up, but less for the
+search-based planners (\cref{fig:reschedule}). With 8 tasks, greedy's penalty rises by 10.9 on
+average, against 3.9 for \Astar{} and 4.3 for beam search, and greedy moves more tasks (1.9 against
+1.5 and 1.1). With 12 tasks the differences are smaller (13.5, 11.7 and 9.7) because there is very
+little free time left to absorb the loss. Replanning takes under 2\,ms on average with any planner.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/rescheduling_summary}
+\caption{Rescheduling after two slots are blocked from Wednesday. Left: increase in penalty. Right:
+tasks moved. Each planner replans its own original schedule.}
+\label{fig:reschedule}
+\end{figure}
+
+\subsection{Qualitative results}
+\Cref{fig:example} shows the three plans for one 12-task week (seed 12000), which needs 19 slots of
+work in 20 slots.
+
+\emph{Greedy} (penalty 70) schedules all twelve tasks strictly by deadline. Three coding tasks due
+early fill Monday and part of Tuesday, which pushes the long, high-priority math task T8 to
+Thursday, three slots late. Five tasks end up late.
+
+\emph{\Astar{}} (penalty 27, optimal) skips T7, a low-priority reading task, so that every
+high-priority task finishes on time; only two priority-1 tasks are one slot late. It also keeps
+subjects together where it can, with 3 switches against greedy's 5.
+
+\emph{Beam search} ($w=10$, penalty 43) shows how beam search can fail. On Monday it leaves the
+second slot empty so that T2, which prefers late slots, avoids a preference penalty. Early in the
+week the heuristic sees no cost in wasting that slot, because it ignores tasks competing for time.
+Later, that slot is missing and a second task (T9) has to be skipped. Widths 20 and 40 make the
+same mistake; in extra runs, only a width of 160 found the optimal plan for this week.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/example_schedules}
+\caption{Plans for one 12-task week (seed 12000). Colour shows the subject; ``late $+k$'' marks a
+task finishing $k$ slots after its deadline. Penalties: greedy 70, \Astar{} 27 (optimal), beam
+search ($w=10$) 43.}
+\label{fig:example}
+\end{figure}
